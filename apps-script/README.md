@@ -13,6 +13,9 @@ new domain, so don't switch back to it.) It:
 - emails a reminder the morning before the show (around 10am Eastern)
 - adds a row for each email-list signup from the site's footer form: Show is blank,
   Email list is "yes", and no confirmation or reminder email goes out
+- takes merch orders from the site's order form: each one becomes a row on an **Orders** tab
+  (made automatically on the first order), the buyer gets a confirmation, and band@ gets a copy.
+  It doesn't take payment. Prices live in `PRICES` in `Code.gs` and `TEE` in `index.html`; change both
 - can report how many people are going to each show (counts only, never names);
   the site no longer displays these counts
 

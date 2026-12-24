@@ -4,6 +4,8 @@
   - doPost:      the site sends an RSVP here; it becomes a row, and a confirmation email goes out.
                  A submission with no show is an email-list signup: a row with only the email,
                  Email list "yes", and no confirmation or reminder email
+  - merch orders: a submission with "order" becomes a row on the Orders tab (made on the first order);
+                 the buyer gets a confirmation and the band gets a copy. No payment is taken
   - doGet:       "going" counts per show (counts only, never names; the site no longer shows them)
   - dailyEmails: runs every morning; sends day-before reminders and retries confirmations
                  that hit Gmail's daily sending limit
@@ -30,6 +32,14 @@ const COPY = {
 
   calendarTitle:       "Day Drooler, live at {venue}",   // the event name in "Add to calendar"
 };
+/* ====================================== */
+
+/* ===== MERCH: names must match index.html exactly. Prices here are the ones that count ===== */
+const PRICES = {
+  "Tee S": 25, "Tee M": 25, "Tee L": 25, "Tee XL": 25, "Tee XXL": 25,
+};
+const ORDERS_TO = "band@daydrooler.com";
+const ORDER_HEADERS = ["Submitted", "Name", "Email", "Mail to", "Order", "Subtotal", "Paid", "Sent", "Emails"];
 /* ====================================== */
 
 const TAB = "RSVPs";
@@ -76,6 +86,7 @@ function doPost(e) {
     city: clean_(d.city, 80), time: clean_(d.time, 20), address: clean_(d.address, 160),
   };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json_({ ok: false, error: "That email doesn't look right" });
+  if (d.order) return order_(d, name, email);
   if (!show.key) return listSignup_(name, email);
   if (!name) return json_({ ok: false, error: "Add your name" });
   if (!show.key || !/^\d{4}-\d{2}-\d{2}$/.test(show.date)) return json_({ ok: false, error: "bad request" });
@@ -134,6 +145,48 @@ function listSignup_(name, email) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// Merch order: one row on the Orders tab, an email to the buyer and one to the band
+function order_(d, name, email) {
+  const address = clean_(d.address, 240);
+  if (!name || !address) return json_({ ok: false, error: "Add your name and address" });
+  const lines = []; let subtotal = 0;
+  for (const it of (Array.isArray(d.items) ? d.items : []).slice(0, 20)) {
+    const item = clean_(it && it.name, 60), n = Math.floor(Number(it && it.qty));
+    if (!Object.prototype.hasOwnProperty.call(PRICES, item) || !(n >= 1 && n <= 9)) return json_({ ok: false, error: "bad request" });
+    lines.push(n + " x " + item); subtotal += n * PRICES[item];
+  }
+  if (!lines.length) return json_({ ok: false, error: "Pick a size first" });
+
+  let sh, rowNum;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    sh = ss.getSheetByName("Orders");
+    if (!sh) {
+      sh = ss.insertSheet("Orders");
+      sh.getRange(1, 1, 1, ORDER_HEADERS.length).setValues([ORDER_HEADERS]).setFontWeight("bold");
+      sh.setFrozenRows(1);
+    }
+    rowNum = sh.getLastRow() + 1;
+    // Plain text, so a name or address starting with "=" can't run as a formula
+    sh.getRange(rowNum, 2, 1, 4).setNumberFormat("@");
+    sh.getRange(rowNum, 1, 1, ORDER_HEADERS.length).setValues([[new Date(), name, email, address, lines.join("\n"), subtotal, "", "", ""]]);
+  } finally {
+    lock.releaseLock();
+  }
+
+  const list = lines.join("\n") + "\n\n$" + subtotal + " + shipping";
+  let status = "sent";
+  try {
+    GmailApp.sendEmail(ORDERS_TO, "Merch order: " + name, name + "\n" + email + "\n" + address + "\n\n" + list, { name: FROM_NAME, replyTo: email });
+    GmailApp.sendEmail(email, "Your Day Drooler order", "Got your order:\n\n" + list + "\n\nMailing to: " + address +
+      "\n\nWe'll email you with shipping and how to pay.\n\n" + COPY.signoff + "\n" + SITE, { name: FROM_NAME });
+  } catch (err) { status = "failed: " + String(err).slice(0, 80); }
+  sh.getRange(rowNum, ORDER_HEADERS.length).setValue(status);
+  return json_({ ok: true, order: true });
 }
 
 function dailyEmails() {
